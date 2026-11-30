@@ -1,0 +1,101 @@
+import { PIECES, PROPERTIES } from './pieces.ts'
+import type { PieceId } from './pieces.ts'
+
+export type Player = 1 | 2
+type Players<T> = Readonly<Record<Player, T>>
+type Board = readonly (PieceId | null)[]
+
+interface WinningLine {
+  cells: readonly number[]
+  property: string
+  value: string
+}
+
+export type Result = { kind: 'win'; player: Player; line: WinningLine } | { kind: 'draw' }
+
+type Turn =
+  | { phase: 'gift'; player: Player }
+  | { phase: 'place'; player: Player; piece: PieceId }
+  | { phase: 'finished'; player: Player; result: Result }
+
+export interface Match {
+  names: Players<string>
+  scores: Players<number>
+  round: number
+  board: Board
+  turn: Turn
+}
+
+const LINES = [
+  [0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11], [12, 13, 14, 15],
+  [0, 4, 8, 12], [1, 5, 9, 13], [2, 6, 10, 14], [3, 7, 11, 15],
+  [0, 5, 10, 15], [3, 6, 9, 12],
+] as const
+
+export function opponent(player: Player): Player {
+  return player === 1 ? 2 : 1
+}
+
+function emptyBoard(): Board {
+  return PIECES.map(() => null)
+}
+
+export function createMatch(first: string, second: string): Match {
+  return {
+    names: { 1: first.trim() || 'Игрок 1', 2: second.trim() || 'Игрок 2' },
+    scores: { 1: 0, 2: 0 },
+    round: 1,
+    board: emptyBoard(),
+    turn: { phase: 'gift', player: 1 },
+  }
+}
+
+export function giftPiece(match: Match, piece: PieceId): Match {
+  if (match.turn.phase !== 'gift' || match.board.includes(piece)) return match
+  return { ...match, turn: { phase: 'place', player: opponent(match.turn.player), piece } }
+}
+
+export function findWinningLine(board: Board): WinningLine | null {
+  for (const cells of LINES) {
+    const pieces = cells.map(cell => board[cell])
+    if (pieces.some(piece => piece === null)) continue
+    for (const [bit, property] of PROPERTIES.entries()) {
+      const matches = pieces.map(piece => ((piece as PieceId) >> bit) & 1)
+      if (matches.every(value => value === matches[0])) {
+        return { cells, property: property.name, value: property.values[matches[0]] }
+      }
+    }
+  }
+  return null
+}
+
+export function placePiece(match: Match, cell: number): Match {
+  if (match.turn.phase !== 'place' || match.board[cell] !== null) return match
+
+  const { player, piece } = match.turn
+  const board = match.board.map((existing, index) => index === cell ? piece : existing)
+  const line = findWinningLine(board)
+  if (line) {
+    return {
+      ...match,
+      board,
+      scores: { ...match.scores, [player]: match.scores[player] + 1 },
+      turn: { phase: 'finished', player, result: { kind: 'win', player, line } },
+    }
+  }
+  if (board.every(existing => existing !== null)) {
+    return { ...match, board, turn: { phase: 'finished', player, result: { kind: 'draw' } } }
+  }
+  return { ...match, board, turn: { phase: 'gift', player } }
+}
+
+export function restartRound(match: Match): Match {
+  if (match.turn.phase === 'finished') return match
+  return { ...match, board: emptyBoard(), turn: { phase: 'gift', player: match.turn.player } }
+}
+
+export function nextRound(match: Match): Match {
+  if (match.turn.phase !== 'finished') return match
+  const round = match.round + 1
+  return { ...match, round, board: emptyBoard(), turn: { phase: 'gift', player: round % 2 ? 1 : 2 } }
+}

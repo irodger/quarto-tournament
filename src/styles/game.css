@@ -1,0 +1,113 @@
+/* ===== GAME ===== */
+.game-layout{display:flex;gap:16px;width:100%;max-width:1200px;padding:12px;align-items:flex-start;flex-wrap:wrap;justify-content:center}
+.game-header{width:100%;text-align:center;padding:8px;font-size:10px}
+.turn-indicator{display:inline-block;padding:8px 16px;font-size:10px;animation:pulse 1.5s infinite}
+.turn-p1{background:#e53170;color:#fff}
+.turn-p2{background:#2cb67d;color:#fff}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.7}}
+
+.phase-text{font-size:8px;color:#a7a9be;margin-top:8px}
+
+/* Board */
+.board-area{display:flex;flex-direction:column;align-items:center;gap:12px}
+.board{display:grid;grid-template-columns:repeat(4,80px);grid-template-rows:repeat(4,80px);gap:4px;background:#1a1a2e;padding:8px;border:4px solid #2a2a4a}
+.cell{width:80px;height:80px;background:#16213e;border:2px solid #2a2a4a;display:flex;align-items:center;justify-content:center;cursor:pointer;position:relative;transition:all .15s}
+.cell:hover:enabled{background:#1a2744;border-color:#ff8906}
+.cell:disabled,.tray-slot:disabled{cursor:default}
+.cell.win-cell{animation:winFlash .5s infinite alternate;border-color:#ffd700!important;box-shadow:0 0 12px rgba(255,215,0,.5)}
+@keyframes winFlash{from{background:#2a2a1a}to{background:#3a3a0a}}
+.cell-coord{position:absolute;top:2px;left:4px;font-size:6px;color:#3a3a5a}
+
+/* Pieces */
+.piece{width:60px;height:60px;display:flex;align-items:center;justify-content:center;position:relative;cursor:pointer;transition:all .15s}
+.piece:hover{transform:scale(1.1)}
+@keyframes selectedBounce{from{transform:scale(1)}to{transform:scale(1.12)}}
+
+.piece svg{max-width:100%;max-height:100%}
+
+/* Piece Tray */
+.tray-area{width:100%;max-width:360px}
+.tray-title{font-size:8px;color:#a7a9be;margin-bottom:8px;text-align:center}
+.tray{display:grid;grid-template-columns:repeat(8,1fr);gap:4px;background:#1a1a2e;padding:8px;border:3px solid #2a2a4a}
+.tray-slot{width:100%;aspect-ratio:1;background:#16213e;border:2px solid #2a2a4a;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:all .15s;position:relative}
+.tray-slot:hover:enabled{border-color:#ff8906;background:#1a2744}
+.tray-slot.used{opacity:.2;cursor:default}
+.tray-slot.selected-for-gift{border-color:#ffd700;box-shadow:0 0 8px rgba(255,215,0,.4);animation:selectedBounce .4s infinite alternate}
+.tray-slot .piece{width:90%;height:90%}
+.tray-slot .piece:hover{transform:none}
+
+/* Gift display */
+.gift-area{text-align:center;padding:12px;background:#1a1a2e;border:3px solid #ffd700;min-height:80px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:100%;max-width:360px}
+.gift-label{font-size:7px;color:#ffd700}
+.gift-piece-display{width:56px;height:56px}
+
+/* Side panel */
+.side-panel{display:flex;flex-direction:column;gap:12px;width:280px;min-width:280px}
+.score-board{background:#1a1a2e;padding:12px;border:3px solid #2a2a4a}
+.score-board h3{font-size:9px;color:#ff8906;margin-bottom:12px;text-align:center}
+.score-row{display:flex;justify-content:space-between;align-items:center;padding:6px 0;font-size:8px;border-bottom:1px solid #2a2a4a}
+.score-row:last-child{border:none}
+.score-val{font-size:14px;color:#ffd700}
+
+/* Chat */
+.chat-box{background:#1a1a2e;border:3px solid #2a2a4a;display:flex;flex-direction:column;height:340px}
+.chat-header{padding:8px;font-size:8px;color:#ff8906;border-bottom:2px solid #2a2a4a;text-align:center}
+.chat-messages{flex:1;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:6px}
+.chat-messages::-webkit-scrollbar{width:6px}
+.chat-messages::-webkit-scrollbar-track{background:#0f0e17}
+.chat-messages::-webkit-scrollbar-thumb{background:#2a2a4a}
+.chat-msg{font-size:7px;line-height:1.6;overflow-wrap:anywhere;padding:4px 6px;border-left:3px solid}
+.chat-msg.p1{border-color:#e53170;background:rgba(229,49,112,.08)}
+.chat-msg.p2{border-color:#2cb67d;background:rgba(44,182,125,.08)}
+.chat-msg.system{border-color:#ff8906;background:rgba(255,137,6,.08);color:#a7a9be}
+.chat-msg .msg-name{display:block;margin-bottom:2px}
+.chat-msg.p1 .msg-name{color:#e53170}
+.chat-msg.p2 .msg-name{color:#2cb67d}
+.chat-input-area{display:flex;border-top:2px solid #2a2a4a}
+.chat-player-toggle{display:flex}
+.chat-player-btn{padding:6px 8px;font-family:inherit;font-size:7px;border:none;cursor:pointer;background:#0f0e17;color:#a7a9be}
+.chat-player-btn.active-p1{background:#e53170;color:#fff}
+.chat-player-btn.active-p2{background:#2cb67d;color:#fff}
+.chat-input{flex:1;min-width:0;padding:8px;background:#0f0e17;border:none;color:#fffffe;font-family:inherit;font-size:7px;outline:none}
+.chat-send{padding:8px 12px;background:#ff8906;border:none;color:#0f0e17;font-family:inherit;font-size:8px;cursor:pointer}
+.chat-send:hover{background:#ffb347}
+
+/* Legend */
+.legend{background:#1a1a2e;padding:10px;border:3px solid #2a2a4a;font-size:7px;line-height:2}
+.legend h4{color:#ff8906;margin-bottom:6px;font-size:8px}
+.legend-item{display:flex;align-items:center;gap:6px;color:#a7a9be}
+.legend-dot{width:8px;height:8px;display:inline-block}
+
+/* Action buttons */
+.action-bar{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.action-btn{padding:8px 16px;background:#1a1a2e;border:2px solid #a7a9be;color:#a7a9be;font-family:inherit;font-size:7px;cursor:pointer}
+.action-btn:hover{border-color:#ff8906;color:#ff8906}
+.action-btn.danger{border-color:#e53170;color:#e53170}
+.action-btn.danger:hover{background:#e53170;color:#fff}
+
+/* Responsive */
+@media(max-width:720px){
+  .game-layout{flex-direction:column;align-items:center}
+  .side-panel{width:100%;max-width:360px;min-width:auto}
+  .board{grid-template-columns:repeat(4,70px);grid-template-rows:repeat(4,70px)}
+  .cell{width:70px;height:70px}
+}
+@media(max-width:400px){
+  .board{grid-template-columns:repeat(4,min(60px,calc((100vw - 78px) / 4)));grid-template-rows:repeat(4,min(60px,calc((100vw - 78px) / 4)))}
+  .cell{width:100%;height:100%}
+  .title-logo{font-size:18px}
+  .menu-btn{width:min(260px,100%);font-size:9px}
+}
+
+/* Confetti */
+.confetti-piece{position:fixed;top:-10px;width:8px;height:8px;z-index:1001;pointer-events:none;animation:confettiFall linear forwards}
+@keyframes confettiFall{0%{opacity:1;transform:translateY(0) rotate(0deg)}100%{opacity:0;transform:translateY(100vh) rotate(720deg)}}
+
+.game-header{padding:8px 0 6px}
+.game-layout{padding-top:12px}
+.phase-text{line-height:1.6;text-align:center}
+.score-row .player-label{margin-bottom:0}
+.score-row{min-height:37px;color:#a7a9be}
+.missing-piece{color:#3a3a5a;font-size:20px}
+.gift-piece-display svg{display:block}
+.confetti-piece{pointer-events:none}

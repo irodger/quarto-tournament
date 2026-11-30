@@ -1,0 +1,9 @@
+import { mount } from 'svelte'
+import App from './App.svelte'
+import './styles/base.css'
+import './styles/game.css'
+
+const target = document.querySelector('#app')
+if (!target) throw new Error('Missing game mount point')
+
+mount(App, { target })
