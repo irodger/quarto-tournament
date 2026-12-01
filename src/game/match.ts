@@ -22,6 +22,7 @@ export interface Match {
   names: Players<string>
   scores: Players<number>
   round: number
+  roundStartedAt: number
   board: Board
   turn: Turn
 }
@@ -45,6 +46,7 @@ export function createMatch(first: string, second: string): Match {
     names: { 1: first.trim() || 'Игрок 1', 2: second.trim() || 'Игрок 2' },
     scores: { 1: 0, 2: 0 },
     round: 1,
+    roundStartedAt: Date.now(),
     board: emptyBoard(),
     turn: { phase: 'gift', player: 1 },
   }
@@ -91,11 +93,11 @@ export function placePiece(match: Match, cell: number): Match {
 
 export function restartRound(match: Match): Match {
   if (match.turn.phase === 'finished') return match
-  return { ...match, board: emptyBoard(), turn: { phase: 'gift', player: match.turn.player } }
+  return { ...match, roundStartedAt: Date.now(), board: emptyBoard(), turn: { phase: 'gift', player: match.turn.player } }
 }
 
 export function nextRound(match: Match): Match {
   if (match.turn.phase !== 'finished') return match
   const round = match.round + 1
-  return { ...match, round, board: emptyBoard(), turn: { phase: 'gift', player: round % 2 ? 1 : 2 } }
+  return { ...match, round, roundStartedAt: Date.now(), board: emptyBoard(), turn: { phase: 'gift', player: round % 2 ? 1 : 2 } }
 }

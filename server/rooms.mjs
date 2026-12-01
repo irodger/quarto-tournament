@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { createMatch } from '../src/game/match.ts'
-import { applyMove, moveMessage, openingMessages } from '../src/game/session.ts'
+import { applyMove, moveMessages, openingMessages } from '../src/game/session.ts'
 
 const rooms = new Map()
 const roomLifetime = 12 * 60 * 60 * 1000
@@ -100,7 +100,6 @@ export async function roomsMiddleware(req, res, next) {
   if (updated === previous) return reply(res, 400, { error: 'Недопустимый ход.' })
   room.match = updated
   room.revision++
-  const entry = moveMessage(previous, updated)
-  if (entry) addMessage(room, entry)
+  for (const entry of moveMessages(previous, updated)) addMessage(room, entry)
   return reply(res, 200, snapshot(room))
 }
