@@ -219,3 +219,17 @@ test('campaign persistence round-trips rewards, puzzle status, progress and defe
   saveCampaign(progress)
   assert.deepEqual(readCampaign(), progress)
 })
+
+test('Keeper wins on a shared-property 2x2 square only under hardcore rules', () => {
+  const board = boardWith([[0, 0], [1, 2], [4, 4]])
+  const base = { ...createMatch('Ты', 'Хранитель'), board, turn: { phase: 'place', player: 1, piece: 6 } }
+  const ordinary = applyMove(base, { type: 'place', cell: 5 })
+  assert.equal(ordinary.turn.phase, 'gift')
+
+  const keeper = { ...base, squares: true }
+  const result = applyMove(keeper, { type: 'place', cell: 5 })
+  assert.equal(result.turn.phase, 'finished')
+  assert.equal(result.turn.result.kind, 'win')
+  assert.deepEqual(result.turn.result.line.cells, [0, 1, 4, 5])
+  assert.equal(chapters[3].squares, true)
+})

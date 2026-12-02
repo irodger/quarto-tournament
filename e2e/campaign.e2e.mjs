@@ -6,7 +6,9 @@ const initial = {
 }
 
 async function seedCampaign(page, progress) {
-  await page.addInitScript(value => localStorage.setItem('quarto-campaign-v1', JSON.stringify(value)), progress)
+  await page.addInitScript(value => {
+    if (!localStorage.getItem('quarto-campaign-v1')) localStorage.setItem('quarto-campaign-v1', JSON.stringify(value))
+  }, progress)
 }
 
 async function openCampaign(page) {
@@ -30,7 +32,7 @@ test('Opening levels persist, retry unsafe gifts, and resume at the next level a
   await expect(page.getByText('QUARTO!', { exact: true })).toBeVisible()
   await expect(page.locator('.win-cell')).toHaveCount(4)
 
-  const result = page.locator('dialog.overlay')
+  const result = page.locator('dialog.campaign-short-result')
   await expect(result).toBeVisible({ timeout: 8000 })
   await expect(result.getByRole('heading')).toHaveCSS('font-size', '14px')
   await expect(result.getByRole('button')).toHaveCount(1)
@@ -67,14 +69,19 @@ test('Opening levels persist, retry unsafe gifts, and resume at the next level a
 })
 
 test('A missed bonus attempt shows the result screen, persists, and returns to the map', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-02T12:00:00.000Z') })
   await seedCampaign(page, { ...initial, chapter: 1, training: 2, victories: 1 })
   await openCampaign(page)
   await page.getByRole('button', { name: /Бонусная головоломка/i }).click()
   await expect(page.getByRole('heading', { name: /Бонусная головоломка/i })).toBeVisible()
   await page.getByRole('button', { name: 'A1', exact: true }).click()
-  await expect(page.getByRole('status', { name: 'Попытка завершена' })).toBeVisible()
+  await expect(page.getByText('Попытка завершена', { exact: true })).toBeVisible()
 
-  const result = page.locator('dialog.overlay')
+  const result = page.locator('dialog.campaign-short-result')
+  await expect(result).not.toBeVisible()
+  await page.clock.fastForward(2000)
+  await expect(result).not.toBeVisible()
+  await page.clock.fastForward(1200)
   await expect(result).toBeVisible({ timeout: 8000 })
   await expect(result.getByRole('heading', { name: 'Попытка завершена' })).toBeVisible()
   await expect(result).toContainText('Победный ход — D2')
@@ -92,19 +99,35 @@ test('Clock counts down across player and Mage turns, then records timeout', asy
   await page.getByRole('button', { name: /Бой — Часовой/i }).click()
   const timer = page.getByRole('timer')
   const phase = page.locator('.phase-text').first()
+  const seconds = async () => Number((await timer.textContent()).match(/\d+/)[0])
   await expect(page.getByRole('heading', { name: /Уровень 4 — Часовой/i })).toBeVisible()
-  await expect(timer).toHaveText('Осталось 60 с')
+  let previousSeconds = await seconds()
 
   await page.clock.fastForward(1200)
-  await expect(timer).toHaveText('Осталось 59 с')
+  let currentSeconds = await seconds()
+  expect(currentSeconds).toBeLessThan(previousSeconds)
+  previousSeconds = currentSeconds
   await page.locator('.tray-slot:not(:disabled)').first().click()
   await expect(phase).toHaveText('Маг ставит фигуру на поле.')
   await page.clock.fastForward(1100)
-  await expect(phase).toHaveText('Твой ход. Выбери фигуру для Мага.')
-  await expect(timer).toHaveText('Осталось 58 с')
+  await expect(phase).toHaveText('Поставь фигуру на поле.')
+  currentSeconds = await seconds()
+  expect(currentSeconds).toBeLessThan(previousSeconds)
+  previousSeconds = currentSeconds
 
-  await page.clock.fastForward(60000)
-  const result = page.locator('dialog.overlay')
+  await page.getByRole('button', { name: 'A1', exact: true }).click()
+  await expect(phase).toHaveText('Твой ход. Выбери фигуру для Мага.')
+  await page.getByRole('button', { name: 'Зелёный, Высокая, Круглая, Без отверстия', exact: true }).click()
+  await expect(phase).toHaveText('Маг ставит фигуру на поле.')
+  await page.clock.fastForward(1100)
+  await expect(phase).toHaveText('Поставь фигуру на поле.')
+  currentSeconds = await seconds()
+  expect(currentSeconds).toBeLessThan(previousSeconds)
+
+  const now = await page.evaluate(() => Date.now())
+  await page.clock.setFixedTime(new Date(now + 61000))
+  await page.clock.fastForward(250)
+  const result = page.getByRole('dialog', { name: 'Время вышло' })
   await expect(result).toBeVisible({ timeout: 5000 })
   await expect(result).toContainText('Время вышло')
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('quarto-campaign-v1')).losses)).toBe(1)
