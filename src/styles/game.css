@@ -195,3 +195,25 @@
 .tray-slot.campaign-blocked .piece {
   filter: grayscale(1);
 }
+
+.campaign-objective {
+  background: #1a1a2e;
+  padding: 12px;
+  border: 3px solid #ff8906;
+}
+
+.campaign-objective h3 {
+  margin-bottom: 10px;
+  color: #ff8906;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.campaign-objective p {
+  color: #d2d3e0;
+  font-size: 10px;
+  line-height: 1.8;
+}
+
+.campaign-objective p + p { margin-top: 8px; }
+.campaign-game .legend-item span { font-size: 8px; line-height: 1.5; }

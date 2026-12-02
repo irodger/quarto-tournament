@@ -1,5 +1,5 @@
 import { applyMove, type Match } from './match.ts'
-import { PIECES } from './pieces.ts'
+import { PIECES, type PieceId } from './pieces.ts'
 
 export interface Chapter {
   opponent: string
@@ -33,6 +33,7 @@ export interface CampaignProgress {
   losses: number
   draws: number
   training: number
+  openingVersion: 2
   puzzle: 'open' | 'won' | 'missed'
   defense: number
   record: number
@@ -41,7 +42,7 @@ export interface CampaignProgress {
 const key = 'quarto-campaign-v1'
 export const initialCampaign: CampaignProgress = {
   chapter: 0, streak: 0, victories: 0, losses: 0, draws: 0,
-  training: 0, puzzle: 'open', defense: 0, record: 0,
+  training: 0, openingVersion: 2, puzzle: 'open', defense: 0, record: 0,
 }
 
 export function readCampaign(): CampaignProgress {
@@ -51,15 +52,19 @@ export function readCampaign(): CampaignProgress {
     function count(value: unknown) {
       return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0
     }
+    const savedChapter = count(saved.chapter)
+    const storedOpeningVersion = saved.openingVersion === 2
     return {
-      chapter: Math.min(chapters.length, count(saved.chapter)),
+      chapter: Math.min(chapters.length, savedChapter),
       streak: Math.min(1, count(saved.streak)),
       victories: count(saved.victories),
       losses: count(saved.losses),
       draws: count(saved.draws),
-      training: count(saved.chapter) > 0 ? lessons.length
-        : Math.max(saved.trained === true || count(saved.openingLevels) >= 2 ? 1 : 0,
-          Math.min(lessons.length, count(saved.training))),
+      // Pre-restoration training did not match the recovered opening puzzles.
+      // Only players already in the chapter campaign are known to have passed both.
+      training: storedOpeningVersion ? Math.min(lessons.length, count(saved.training))
+        : savedChapter > 0 ? lessons.length : 0,
+      openingVersion: 2,
       puzzle: saved.puzzle === 'won' || saved.puzzle === 'missed' ? saved.puzzle : 'open',
       defense: count(saved.defense),
       record: count(saved.record),
@@ -106,6 +111,34 @@ export function finishCampaignRound(progress: CampaignProgress, outcome: RoundOu
   return { ...stats, chapter: progress.chapter + 1, streak: 0 }
 }
 
+export function completeOpeningLevel(progress: CampaignProgress, level: Lesson): CampaignProgress {
+  const expected = lessonOrder[progress.training]
+  if (level !== expected) return progress
+  return { ...progress, training: Math.min(lessonOrder.length, progress.training + 1), openingVersion: 2 }
+}
+
+export function attemptLineLevel(match: Match, cell: number): { legal: boolean; won: boolean; match: Match } {
+  const next = applyMove(match, { type: 'place', cell })
+  if (next === match) return { legal: false, won: false, match }
+  if (next.turn.phase === 'finished' && next.turn.result.kind === 'win' && next.turn.result.player === 1) {
+    return { legal: true, won: true, match: next }
+  }
+  return { legal: true, won: false, match }
+}
+
+export function campaignSecondsRemaining(chapter: Chapter, roundStartedAt: number, now = Date.now()): number | null {
+  if (!chapter.seconds) return null
+  return Math.max(0, Math.ceil((roundStartedAt + chapter.seconds * 1000 - now) / 1000))
+}
+
+export function campaignTimedOut(chapter: Chapter, roundStartedAt: number, now = Date.now()): boolean {
+  return campaignSecondsRemaining(chapter, roundStartedAt, now) === 0
+}
+
+export function recordBonusPuzzle(progress: CampaignProgress, won: boolean): CampaignProgress {
+  return { ...progress, puzzle: won ? 'won' : 'missed' }
+}
+
 export function winningPlacements(match: Match) {
   return match.board.flatMap((piece, cell) => {
     if (piece !== null) return []
@@ -124,21 +157,20 @@ export function losingGifts(match: Match) {
   return unsafe.length === match.board.filter(piece => piece === null).length ? [] : unsafe
 }
 
-export const lessons = ['Передай безопасно', 'Оставь себе выход', 'Первая партия с Магом'] as const
-export type Lesson = 'gift' | 'escape' | 'guided'
-export const lessonOrder: readonly Lesson[] = ['gift', 'escape', 'guided']
+export const lessons = ['Собрать линию', 'Передать фигуру'] as const
+export type Lesson = 'line' | 'gift'
+export const lessonOrder: readonly Lesson[] = ['line', 'gift']
 
 export function lessonPosition(kind: Lesson | 'puzzle', state: Match): Match {
-  if (kind === 'guided') return state
-  if (kind === 'gift') {
-    return { ...state, board: [0, 2, 4, null, ...state.board.slice(4)] }
+  if (kind === 'line') {
+    const board: (PieceId | null)[] = Array(16).fill(null)
+    board[12] = 0 // D1
+    board[6] = 2 // B3
+    board[3] = 4 // A4
+    return { ...state, board, turn: { phase: 'place', player: 1, piece: 0 } }
   }
-  if (kind === 'escape') {
-    return {
-      ...state,
-      board: [null, 8, 3, null, 2, 7, null, null, null, null, 9, 11, 1, 4, null, 12],
-      turn: { phase: 'place', player: 1, piece: 10 },
-    }
+  if (kind === 'gift') {
+    return { ...state, board: [0, 2, 4, null, ...state.board.slice(4)], turn: { phase: 'gift', player: 1 } }
   }
   return {
     ...state,
