@@ -2,8 +2,8 @@
   import { onDestroy } from 'svelte'
   import Piece from './components/Piece.svelte'
   import { createAudio } from './game/audio'
-  import { chooseBotMove, type CampaignMageState } from './game/bot'
-  import { attemptLineLevel, campaignRank, campaignSecondsRemaining, campaignTimedOut, chapters, completeOpeningLevel, currentChapter, finishCampaignRound, initialCampaign, lessonOrder, lessonPosition, lessons, losingGifts, readCampaign, recordBonusPuzzle, saveCampaign, unsafeGifts, winningPlacements,
+  import { chooseBotMove } from './game/bot'
+  import { attemptLineLevel, campaignMageContext, campaignRank, campaignSecondsRemaining, campaignTimedOut, chapters, completeOpeningLevel, currentChapter, finishCampaignRound, initialCampaign, lessonOrder, lessonPosition, lessons, losingGifts, readCampaign, recordBonusPuzzle, saveCampaign, unsafeGifts, winningPlacements,
     type CampaignProgress, type Chapter, type Lesson } from './game/campaign'
   import { applyMove, createMatch, opponent, type Match, type Move, type Player } from './game/match'
   import { roomRequest, type Seat, type Snapshot } from './game/online'
@@ -213,9 +213,7 @@
     if (!againstBot || exercise === 'puzzle' || exerciseDone || expired || !match || match.turn.player !== 2 ||
       match.turn.phase === 'finished') return
     const current = match
-    const campaignMage = mode === 'campaign' && !exercise && progress.chapter === 0 && campaignChapter?.opponent === 'Маг'
-      ? { firstImmediateWinSkipped: mageFirstImmediateWinSkipped } satisfies CampaignMageState
-      : undefined
+    const campaignMage = campaignMageContext(mode, progress, campaignChapter, exercise, mageFirstImmediateWinSkipped)
     const immediateWins = campaignMage && !campaignMage.firstImmediateWinSkipped && current.turn.phase === 'place'
       ? winningPlacements(current) : []
     const timer = setTimeout(() => {

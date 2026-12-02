@@ -161,6 +161,17 @@ export const lessons = ['Собрать линию', 'Передать фигу�
 export type Lesson = 'line' | 'gift'
 export const lessonOrder: readonly Lesson[] = ['line', 'gift']
 
+export function campaignMageContext(
+  mode: 'campaign' | 'bot' | 'local' | 'online',
+  progress: CampaignProgress,
+  chapter: Chapter | null,
+  exercise: Lesson | 'puzzle' | null,
+  firstImmediateWinSkipped: boolean,
+): { firstImmediateWinSkipped: boolean } | undefined {
+  if (mode !== 'campaign' || progress.chapter !== 0 || exercise !== null || chapter?.opponent !== 'Маг') return undefined
+  return { firstImmediateWinSkipped }
+}
+
 export function lessonPosition(kind: Lesson | 'puzzle', state: Match): Match {
   if (kind === 'line') {
     const board: (PieceId | null)[] = Array(16).fill(null)

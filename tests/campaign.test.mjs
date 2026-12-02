@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { chooseBotMove } from '../src/game/bot.ts'
-import { chapters, finishCampaignRound, initialCampaign, lessonPosition, readCampaign, saveCampaign, unsafeGifts, winningPlacements } from '../src/game/campaign.ts'
+import { chapters, currentChapter, finishCampaignRound, initialCampaign, lessonPosition, readCampaign, saveCampaign, unsafeGifts, winningPlacements } from '../src/game/campaign.ts'
 import { applyMove, createMatch } from '../src/game/match.ts'
 import { PIECES } from '../src/game/pieces.ts'
 
@@ -154,6 +154,47 @@ test('legacy saves cannot skip the restored opening puzzles and keep unrelated c
   assert.equal(readCampaign().training, 2)
 })
 
+
+test('Level 3 Mage prepares a winning gift while ordinary Mage and tower bots stay unchanged', async () => {
+  const { campaignMageContext, currentChapter } = await import('../src/game/campaign.ts')
+  const board = [null, null, null, null, 7, 9, 1, null, null, null, null, null, null, null, 8, null]
+  const state = { ...createMatch('Ты', 'Маг'), board, turn: { phase: 'place', player: 2, piece: 6 } }
+  assert.deepEqual(winningPlacements(state), [])
+
+  const campaignContext = campaignMageContext('campaign', initialCampaign, chapters[0], null, true)
+  const mageMove = chooseBotMove(state, 'master', false, campaignContext)
+  assert.deepEqual(mageMove, { type: 'place', cell: 0 })
+  assert.deepEqual(unsafeGifts(applyMove(state, mageMove)), [3, 5, 11, 13, 15])
+
+  const ordinaryMove = chooseBotMove(state, 'master')
+  assert.deepEqual(ordinaryMove, { type: 'place', cell: 7 })
+  assert.deepEqual(unsafeGifts(applyMove(state, ordinaryMove)), [])
+  assert.equal(campaignMageContext('bot', initialCampaign, chapters[0], null, false), undefined)
+
+  const towerProgress = { ...initialCampaign, chapter: chapters.length, defense: 0 }
+  const towerMage = currentChapter(towerProgress)
+  assert.equal(towerMage.opponent, 'Маг')
+  assert.equal(campaignMageContext('campaign', towerProgress, towerMage, null, false), undefined)
+})
+
+test('completed chapters progress through the two-win Duelist and unlock tower defense', () => {
+  let progress = initialCampaign
+  progress = finishCampaignRound(progress, 'victory')
+  assert.equal(progress.chapter, 1)
+  progress = finishCampaignRound(progress, 'victory')
+  assert.equal(progress.chapter, 2)
+  progress = finishCampaignRound(progress, 'victory')
+  assert.equal(progress.chapter, 2)
+  assert.equal(progress.streak, 1)
+  progress = finishCampaignRound(progress, 'victory')
+  assert.equal(progress.chapter, 3)
+  progress = finishCampaignRound(progress, 'victory')
+  assert.equal(progress.chapter, chapters.length)
+  assert.equal(currentChapter(progress).rule, 'Защита башни. Побеждай претендентов подряд.')
+  progress = finishCampaignRound(progress, 'victory')
+  assert.equal(progress.defense, 1)
+  assert.equal(progress.record, 1)
+})
 
 test('campaign results record wins, losses, draws, timeout and Duelist streak reset', () => {
   const mageWin = finishCampaignRound(initialCampaign, 'victory')
