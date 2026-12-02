@@ -1,8 +1,6 @@
-import { giftPiece, nextRound, placePiece, restartRound, type Match, type Player } from './match.ts'
-import { describePiece, PIECES, type PieceId } from './pieces.ts'
+import { applyMove, type Match, type Move, type Player } from './match.ts'
+import { describePiece, type PieceId } from './pieces.ts'
 
-export type Move = { type: 'gift'; piece: PieceId } | { type: 'place'; cell: number }
-  | { type: 'next' } | { type: 'restart' }
 type LogEvent =
   | { kind: 'round'; player: Player; round: number; restarted: boolean }
   | { kind: 'gift'; player: Player; piece: PieceId }
@@ -31,23 +29,19 @@ function roundMessage(match: Match, restarted = false): Entry {
   }
 }
 
-export function applyMove(match: Match, move: Move): Match {
-  switch (move.type) {
-    case 'gift': return PIECES.includes(move.piece) ? giftPiece(match, move.piece) : match
-    case 'place': return Number.isInteger(move.cell) ? placePiece(match, move.cell) : match
-    case 'next': return nextRound(match)
-    case 'restart': return restartRound(match)
-    default: return match
-  }
+export function recordMove(previous: Match, move: Move): { match: Match; entries: Entry[] } {
+  const match = applyMove(previous, move)
+  const entries = match === previous ? [] : moveMessages(previous, match, move)
+  return { match, entries }
 }
 
-export function moveMessages(previous: Match, next: Match, restarted = false, at = Date.now()): Entry[] {
-  if (previous === next) return []
-  if (restarted || next.round !== previous.round) return [roundMessage(next, restarted)]
+function moveMessages(previous: Match, next: Match, move: Move): Entry[] {
+  if (move.type === 'restart' || move.type === 'next') return [roundMessage(next, move.type === 'restart')]
 
+  const at = Date.now()
   const player = previous.turn.player
-  if (next.turn.phase === 'place') {
-    const piece = next.turn.piece
+  if (move.type === 'gift') {
+    const piece = move.piece
     return [{
       text: `${previous.names[player]} передаёт фигуру: ${describePiece(piece)}`,
       at,
@@ -57,8 +51,7 @@ export function moveMessages(previous: Match, next: Match, restarted = false, at
 
   if (previous.turn.phase !== 'place') return []
   const piece = previous.turn.piece
-  const cell = next.board.indexOf(piece)
-  if (cell === -1) return []
+  const { cell } = move
   const entries: Entry[] = [{
     text: `${previous.names[player]} ставит в ${cellCoordinate(cell)}: ${describePiece(piece)}`,
     at,
