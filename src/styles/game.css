@@ -149,3 +149,49 @@
   .menu-btn{letter-spacing:0}
   .legend-item span{overflow-wrap:anywhere}
 }
+
+.campaign-heading {
+  font-size: clamp(1rem, 3vw, 1.35rem);
+  line-height: 1.5;
+}
+
+.campaign-dialogue {
+  max-width: 44rem;
+  margin-inline: auto;
+  line-height: 1.6;
+}
+
+.campaign-note {
+  line-height: 1.5;
+}
+
+.campaign-screen .setup-box {
+  width: min(100%, 36rem);
+}
+
+.campaign-chapters {
+  display: grid;
+  gap: 0.4rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.campaign-chapters li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  border: 1px solid #4b4563;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.campaign-chapters li[aria-current="step"] {
+  border-color: #f8cf58;
+}
+
+.tray-slot.campaign-blocked .piece {
+  filter: grayscale(1);
+}

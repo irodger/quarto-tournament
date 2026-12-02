@@ -3,6 +3,8 @@
   import Piece from './components/Piece.svelte'
   import { createAudio } from './game/audio'
   import { playBotTurn } from './game/bot'
+  import { campaignRank, chapters, currentChapter, finishCampaignRound, initialCampaign, lessonOrder, lessonPosition, lessons, losingGifts, readCampaign, saveCampaign, unsafeGifts, winningPlacements,
+    type CampaignProgress, type Chapter, type Lesson } from './game/campaign'
   import { createMatch, opponent, type Match, type Player } from './game/match'
   import { roomRequest, type Seat, type Snapshot } from './game/online'
   import { describePiece, PIECES, PROPERTIES, type PieceId } from './game/pieces'
@@ -58,11 +60,31 @@
 
   const savedSeat = onlineAvailable ? restoreSeat() : null
   let seat = $state.raw<Seat | null>(savedSeat)
-  let screen = $state<'title' | 'modes' | 'setup'>(invite || savedSeat ? 'setup' : 'title')
-  let mode = $state<'local' | 'bot' | 'online'>(invite || savedSeat ? 'online' : 'local')
+  let screen = $state<'title' | 'modes' | 'setup' | 'campaign'>(invite || savedSeat ? 'setup' : 'title')
+  let mode = $state<'local' | 'bot' | 'online' | 'campaign'>(invite || savedSeat ? 'online' : 'local')
   let names = $state(restoreNames())
   let code = $state(invite)
   let match = $state.raw<Match | null>(null)
+  let progress = $state.raw(readCampaign())
+  let encounter = $derived(currentChapter(progress))
+  let campaignChapter = $state.raw<Chapter | null>(null)
+  let exercise = $state<Lesson | 'puzzle' | null>(null)
+  let exerciseFeedback = $state('')
+  let exerciseDone = $state(false)
+  let lessonRetry = $state.raw<{ match: Match; log: Entry[] } | null>(null)
+  let placementCheckpoint: { match: Match; log: Entry[] } | null = null
+  let giftCheckpoint: { match: Match; log: Entry[] } | null = null
+  let lessonHint = $state('')
+  let lessonTitle = $derived(exercise === 'puzzle' ? 'Бонусная головоломка'
+    : exercise ? lessons[lessonOrder.indexOf(exercise)] : '')
+  let expired = $state(false)
+  let clarityAvailable = $derived(mode === 'campaign' && !exercise && progress.puzzle === 'won'
+    && !expired && match?.turn.phase === 'gift' && match.turn.player === 1)
+  let clarity = $state(false)
+  let blockedGifts = $derived(match && clarity && match.turn.phase === 'gift' && match.turn.player === 1
+    ? losingGifts(match) : [])
+  let roundSeconds = $state<number | null>(null)
+  let campaignAdvanced = $state(false)
   let placedCells = $state.raw<ReadonlySet<number>>(new Set())
   let result = $derived(match?.turn.phase === 'finished' ? match.turn.result : null)
   const confettiColors = ['#ff8906', '#e53170', '#2cb67d', '#ffd700', '#7f5af0', '#fffffe']
@@ -115,8 +137,10 @@
   let busy = $state(false)
   let revision = 0
   let requestVersion = 0
-  let myTurn = $derived(Boolean(match && (mode === 'local' ||
-    match.turn.player === (mode === 'bot' ? 1 : seat?.player))))
+  let againstBot = $derived(mode === 'bot' || mode === 'campaign')
+  let myTurn = $derived(Boolean(match && !expired && !exerciseDone &&
+    (mode === 'local' || match.turn.player === (againstBot ? 1 : seat?.player))))
+  let showOutcome = $derived(Boolean(result && !exercise || expired))
 
   $effect(() => {
     const serialized = JSON.stringify({ 1: names[1], 2: names[2] })
@@ -129,21 +153,34 @@
 
   $effect(() => {
     if (!outcome) return
-    if (result) {
+    if (showOutcome || (exercise === 'puzzle' && exerciseDone)) {
       const dialog = outcome
-      const timer = setTimeout(() => { if (!dialog.open) dialog.showModal() }, result.kind === 'win' ? 1400 : 600)
+      const timer = setTimeout(() => { if (!dialog.open) dialog.showModal() }, result?.kind === 'win' ? 1400 : 400)
       return () => clearTimeout(timer)
     }
     outcome.close()
   })
 
   $effect(() => {
-    if (mode !== 'bot' || !match || match.turn.player !== 2 || match.turn.phase === 'finished') return
+    if (!againstBot || exercise === 'puzzle' || exerciseDone || expired || !match || match.turn.player !== 2 ||
+      match.turn.phase === 'finished') return
     const current = match
+    const skill = campaignChapter?.skill
     const timer = setTimeout(() => {
-      if (match === current) commit(current, playBotTurn(current))
+      if (match !== current || checkCampaignDeadline()) return
+      const teaching = exercise === 'guided' && current.board.filter(piece => piece !== null).length >= 5
+      const next = playBotTurn(current, exercise && !teaching ? 'master' : skill, teaching)
+      commit(current, next)
+      if (exercise) respondToLessonMove(current, next)
     }, 350)
     return () => clearTimeout(timer)
+  })
+
+  $effect(() => {
+    const startedAt = match?.roundStartedAt
+    if (startedAt === undefined || !campaignChapter?.seconds || exercise || showOutcome) return
+    const timer = setInterval(checkCampaignDeadline, 200)
+    return () => clearInterval(timer)
   })
 
   $effect(() => {
@@ -212,7 +249,201 @@
     const entries = moveMessages(previous, next, restarted)
     if (entries.length) messages = [...messages, ...entries]
     playTransition(previous, next)
+    if (campaignChapter && !exercise && next.turn.phase === 'finished' && previous.turn.phase !== 'finished') {
+      const result = next.turn.result
+      const updated = finishCampaignRound(progress,
+        result.kind === 'draw' ? 'draw' : result.player === 1 ? 'victory' : 'loss')
+      campaignAdvanced = updated.chapter !== progress.chapter
+      updateProgress(updated)
+    }
   }
+
+  function updateProgress(next: CampaignProgress) {
+    progress = next
+    saveCampaign(next)
+  }
+
+  function checkCampaignDeadline() {
+    if (expired) return true
+    if (!match || !campaignChapter?.seconds || exercise || match.turn.phase === 'finished') return false
+    const timeLeft = match.roundStartedAt + campaignChapter.seconds * 1000 - Date.now()
+    roundSeconds = Math.max(0, Math.ceil(timeLeft / 1000))
+    if (timeLeft > 0) return false
+    expired = true
+    updateProgress(finishCampaignRound(progress, 'timeout'))
+    playSound('draw')
+    return true
+  }
+
+  function initCampaignBoard(chapter: Chapter, state: Match) {
+    campaignChapter = chapter
+    match = state
+    placedCells = new Set()
+    hoveredPiece = focusedPiece = null
+    logCell = focusedLogCell = null
+    roundSeconds = exercise ? null : chapter.seconds ?? null
+    expired = campaignAdvanced = clarity = false
+    activeTab = 'log'
+    messages = exercise && exercise !== 'guided' ? [] : openingMessages(state)
+    outcome?.close()
+    playSound('click')
+  }
+
+  function startCampaignRound() {
+    exercise = null
+    lessonRetry = null
+    lessonHint = ''
+    exerciseDone = false
+    const chapter = currentChapter(progress)
+    const state = createMatch(names[1], chapter.opponent)
+    initCampaignBoard(chapter, chapter.squares ? { ...state, squares: true } : state)
+  }
+
+  function startExercise(kind: Lesson | 'puzzle') {
+    exercise = kind
+    exerciseDone = false
+    lessonRetry = placementCheckpoint = giftCheckpoint = null
+    lessonHint = ''
+    exerciseFeedback = {
+      gift: 'Передай мне фигуру. Я поставлю её в любую свободную клетку.',
+      escape: 'Поставь фигуру, затем найди безопасную передачу. Подумай о передаче ещё до установки.',
+      guided: 'Сыграем с пустой доски. Ты выбираешь фигуру для меня, я её ставлю. Затем я выбираю фигуру для тебя. Победа — четыре фигуры с общим свойством в одной линии.',
+      puzzle: 'Выиграй одним ходом. Попытка одна.',
+    }[kind]
+    initCampaignBoard(chapters[0], lessonPosition(kind, createMatch('Ты', chapters[0].opponent)))
+  }
+
+  function continueCampaign() {
+    const lesson = lessonOrder[progress.training]
+    if (lesson) startExercise(lesson)
+    else startCampaignRound()
+  }
+
+  function restartCampaign() {
+    if (!window.confirm('Сбросить прогресс, награду и статистику кампании?')) return
+    updateProgress(initialCampaign)
+    continueCampaign()
+  }
+
+  function completeLesson(feedback: string) {
+    exerciseFeedback = feedback
+    exerciseDone = true
+    if (exercise && exercise !== 'puzzle') {
+      const training = lessonOrder.indexOf(exercise) + 1
+      if (progress.training < training) updateProgress({ ...progress, training })
+    }
+  }
+
+  function retryLesson() {
+    if (!lessonRetry) return
+    const { match: previous, log } = lessonRetry
+    match = previous
+    messages = log
+    lessonRetry = null
+    exerciseDone = false
+    placedCells = new Set()
+    hoveredPiece = focusedPiece = null
+    logCell = focusedLogCell = null
+    exerciseFeedback = previous.turn.phase === 'place'
+      ? 'Выбери другую клетку. Куда я смогу поставить фигуру после твоей передачи?'
+      : 'Выбери другую фигуру. Посмотри на все линии из трёх.'
+    showLessonHint(false)
+  }
+
+  function showLessonHint(reveal = true) {
+    if (!match || match.turn.player !== 1 || match.turn.phase === 'finished') return
+    if (match.turn.phase === 'gift') {
+      const unsafe = unsafeGifts(match)
+      const safe = PIECES.find(piece => !match?.board.includes(piece) && !unsafe.includes(piece))
+      lessonHint = safe === undefined ? 'Все фигуры дают мне победу. Ошибка была при установке.'
+        : reveal ? 'Один безопасный вариант — ' + describePiece(safe).toLowerCase() + '.'
+          : 'У каждой линии из трёх проверь общее свойство.'
+    } else {
+      const winning = winningPlacements(match)[0]
+      if (winning) {
+        lessonHint = reveal ? 'Победа в ' + cellCoordinate(winning.cell) + '.' : 'Этой фигурой можно закончить партию.'
+        return
+      }
+      const state = match
+      const cell = state.board.findIndex((piece, index) => {
+        if (piece !== null) return false
+        const next = applyMove(state, { type: 'place', cell: index })
+        return next.turn.phase === 'gift' && unsafeGifts(next).length < next.board.filter(value => value === null).length
+      })
+      lessonHint = cell < 0 ? 'После любой установки здесь придётся отдать выигрышную фигуру.'
+        : reveal ? 'После установки в ' + cellCoordinate(cell) + ' есть безопасная передача.'
+          : 'После установки должны остаться фигуры, которыми я не смогу сразу выиграть.'
+    }
+  }
+
+  function respondToLessonMove(previous: Match, next: Match) {
+    if (next.turn.phase === 'finished') {
+      if (next.turn.result.kind === 'win') {
+        const { line } = next.turn.result
+        const cells = line.cells.map(cellCoordinate).join(', ')
+        exerciseFeedback = `Я выиграл на ${cells}. Общее свойство — «${line.value}».`
+      } else {
+        exerciseFeedback = 'Ничья. Можно переиграть этот участок или начать партию заново.'
+      }
+      exerciseDone = true
+      const gift = giftCheckpoint?.match
+      const allUnsafe = gift && unsafeGifts(gift).length === gift.board.filter(piece => piece === null).length
+      lessonRetry = allUnsafe ? placementCheckpoint : giftCheckpoint
+      if (allUnsafe) exerciseFeedback += ' После твоей установки у меня был выигрыш с любой фигурой.'
+      lessonHint = ''
+      return
+    }
+    if (exercise === 'gift' || exercise === 'escape') {
+      completeLesson(exercise === 'gift' ? 'Я поставил твою фигуру, но победной линии у меня нет.'
+        : 'Ты оставил себе безопасную передачу и лишил меня немедленной победы.')
+    } else if (next.turn.phase === 'place' && next.turn.player === 1) {
+      if (winningPlacements(next).length) {
+        exerciseFeedback = 'Этой фигурой можно выиграть. Какое свойство замкнёт линию?'
+      } else if (next.board.filter(piece => piece !== null).length === 1) {
+        exerciseFeedback = 'Поставь мою фигуру, затем выбери, какую отдашь мне.'
+      } else if (previous.turn.phase === 'gift') {
+        exerciseFeedback = 'Выбери клетку с учётом фигуры, которую отдашь после установки.'
+      }
+    }
+  }
+
+  function moveExercise(state: Match, command: Move) {
+    if (command.type !== 'gift' && command.type !== 'place') return
+    const next = applyMove(state, command)
+    if (next === state) return
+    lessonHint = ''
+    if (exercise === 'puzzle') {
+      const won = next.turn.phase === 'finished' && next.turn.result.kind === 'win'
+      exerciseDone = true
+      exerciseFeedback = won ? 'Награда: «Ясность ума». Применяй её при передаче фигуры.'
+        : 'Попытка потрачена. Победный ход — D2: четыре зелёные фигуры во втором столбце.'
+      updateProgress({ ...progress, puzzle: won ? 'won' : 'missed' })
+      commit(state, next)
+      return
+    }
+    const checkpoint = { match: state, log: messages }
+    if (command.type === 'gift') giftCheckpoint = checkpoint
+    else placementCheckpoint = checkpoint
+    commit(state, next)
+    if (next.turn.phase === 'finished') {
+      if (next.turn.result.kind === 'win') completeLesson('Ты собрал победную комбинацию.')
+      else respondToLessonMove(state, next)
+    } else if (next.turn.phase === 'gift' && next.turn.player === 1) {
+      exerciseFeedback = 'Теперь передай фигуру. Проверь, чем я смогу замкнуть линию.'
+    }
+  }
+
+  function nextCampaignRound() {
+    if (campaignAdvanced) menu('campaign')
+    else startCampaignRound()
+  }
+
+  function surrenderCampaignRound() {
+    if (!match || exercise || showOutcome || checkCampaignDeadline()) return
+    updateProgress(finishCampaignRound(progress, 'loss'))
+    menu('campaign')
+  }
+
 
   function start(event: SubmitEvent) {
     event.preventDefault()
@@ -268,6 +499,20 @@
 
   function move(command: Move) {
     if (!match || (command.type !== 'next' && !myTurn)) return
+    if (mode === 'campaign') {
+      if (command.type === 'next' && showOutcome) {
+        nextCampaignRound()
+        return
+      }
+      if (checkCampaignDeadline()) return
+      if (exercise) {
+        moveExercise(match, command)
+        return
+      }
+      if (command.type === 'gift' && blockedGifts.includes(command.piece)) return
+      if (command.type === 'gift') clarity = false
+      if (command.type === 'gift') clarity = false
+    }
     if (seat) {
       void sendOnline({ action: 'move', move: command, revision })
       return
@@ -305,11 +550,16 @@
     try { sessionStorage.removeItem(seatKey) } catch { /* storage is optional */ }
   }
 
-  function menu(destination: 'title' | 'modes' = 'title') {
+  function menu(destination: 'title' | 'modes' | 'campaign' = 'title') {
     leaveRoom()
     error = ''
     message = ''
     screen = destination
+    campaignChapter = null
+    exercise = null
+    exerciseDone = false
+    clarity = expired = campaignAdvanced = false
+    roundSeconds = null
     if (new URL(location.href).searchParams.has('room')) {
       const url = new URL(location.href)
       url.searchParams.delete('room')
@@ -319,7 +569,7 @@
 
   function chooseMode(selected: typeof mode) {
     mode = selected
-    screen = 'setup'
+    screen = selected === 'campaign' ? 'campaign' : 'setup'
   }
 
   function inviteLink(roomCode: string) {
@@ -358,9 +608,17 @@
   {@const turn = match.turn}
   <main class="screen game-screen">
     <header class="game-header" aria-live="polite">
+      {#if campaignChapter}
+        <h1 class="campaign-heading"><span aria-hidden="true">{campaignChapter.avatar}</span> {lessonTitle || campaignChapter.opponent}</h1>
+        <p class="campaign-dialogue">{exercise ? exerciseFeedback : campaignChapter.line}</p>
+        {#if lessonHint}<p class="campaign-dialogue">{lessonHint}</p>{/if}
+        {#if roundSeconds !== null}<p role="timer">Осталось {roundSeconds} с</p>{/if}
+        {#if campaignChapter.squares}<p>Победить можно линией или квадратом 2×2.</p>{/if}
+      {/if}
       <div class="turn-indicator turn-p{turn.player}">ХОД: {match.names[turn.player].toUpperCase()}</div>
       <p class="phase-text">
-        {#if result?.kind === 'win'}<strong class="winning-property">🏆 {winProperties[result.line.value] ?? result.line.value}</strong>
+        {#if expired}Время вышло.
+        {:else if result?.kind === 'win'}<strong class="winning-property">🏆 {winProperties[result.line.value] ?? result.line.value}</strong>
         {:else if result}Раунд завершён!
         {:else if turn.phase === 'gift'}{match.names[turn.player]}, выберите фигуру для {match.names[opponent(turn.player)]}
         {:else}{match.names[turn.player]}, разместите фигуру на поле{/if}
@@ -418,8 +676,8 @@
           <div class="tray" bind:this={tray}>
             {#each PIECES as piece}
               {@const used = match.board.includes(piece)}
-              <button class="tray-slot" class:used class:selected-for-gift={turn.phase === 'place' && turn.piece === piece}
-                disabled={used || turn.phase !== 'gift' || !myTurn || busy}
+              <button class="tray-slot" class:used class:campaign-blocked={blockedGifts.includes(piece)} class:selected-for-gift={turn.phase === 'place' && turn.piece === piece}
+                disabled={used || blockedGifts.includes(piece) || turn.phase !== 'gift' || !myTurn || busy}
                 title={describePiece(piece)} aria-label={describePiece(piece)}
                 onpointerenter={() => hoveredPiece = used ? null : piece}
                 onpointerleave={() => hoveredPiece = null}
@@ -431,14 +689,44 @@
           </div>
         </section>
 
+        {#if clarityAvailable && clarity}
+          <p class="campaign-note" aria-live="polite">
+            {blockedGifts.length ? 'Заблокированы фигуры, которыми соперник может сразу выиграть.'
+              : unsafeGifts(match).length ? 'Все оставшиеся фигуры опасны. Выбор свободный.'
+              : 'Соперник не может сразу выиграть ни одной из оставшихся фигур.'}
+          </p>
+        {/if}
         <div class="action-bar">
           <button class="action-btn" onclick={() => rules?.showModal()}>📜 Правила</button>
-          {#if result}
-            <button class="action-btn" disabled={busy} onclick={() => move({ type: 'next' })}>⚔️ Следующий раунд</button>
-          {:else if !seat}
-            <button class="action-btn danger" disabled={!myTurn} onclick={() => move({ type: 'restart' })}>↻ Заново</button>
+          {#if mode === 'campaign'}
+            {#if exercise && exercise !== 'puzzle'}
+              {#if !exerciseDone}
+                <button class="action-btn" disabled={!myTurn} onclick={() => showLessonHint()}>Подсказка</button>
+              {:else if lessonRetry}
+                <button class="action-btn" onclick={retryLesson}>Переиграть ход</button>
+                {#if exercise === 'guided'}
+                  <button class="action-btn" onclick={() => startExercise('guided')}>Начать урок заново</button>
+                {/if}
+              {:else if result?.kind === 'draw' || result?.kind === 'win' && result.player === 2}
+                <button class="action-btn" onclick={() => startExercise(exercise as Lesson)}>Начать урок заново</button>
+              {:else}
+                <button class="action-btn" onclick={() => menu('campaign')}>Дальше</button>
+              {/if}
+            {:else if !exercise && !showOutcome}
+              {#if clarityAvailable}
+                <button class="action-btn" disabled={clarity} onclick={() => clarity = true}>Ясность ума</button>
+              {/if}
+              <button class="action-btn danger" onclick={surrenderCampaignRound}>Сдаться</button>
+            {/if}
+            <button class="action-btn" onclick={() => menu('campaign')}>К главам</button>
+          {:else}
+            {#if result}
+              <button class="action-btn" disabled={busy} onclick={() => move({ type: 'next' })}>⚔️ Следующий раунд</button>
+            {:else if !seat}
+              <button class="action-btn danger" disabled={!myTurn} onclick={() => move({ type: 'restart' })}>↻ Заново</button>
+            {/if}
+            <button class="action-btn danger" onclick={() => menu()}>🚪 Меню</button>
           {/if}
-          <button class="action-btn danger" onclick={() => menu()}>🚪 Меню</button>
         </div>
       </section>
 
@@ -466,7 +754,7 @@
           {/each}
         </section>
         <section class="chat-box">
-          {#if mode === 'bot'}
+          {#if againstBot}
             <h3 class="chat-header" id="match-tab-log">📜 Лог</h3>
           {:else}
             <div class="chat-tabs" role="tablist" aria-label="Сообщения матча">
@@ -479,7 +767,7 @@
             </div>
           {/if}
           <!-- svelte-ignore a11y_no_noninteractive_tabindex (The log panel has no controls and needs a keyboard focus target.) -->
-          <div class="chat-panel" id="match-messages" role={mode === 'bot' ? 'region' : 'tabpanel'}
+          <div class="chat-panel" id="match-messages" role={againstBot ? 'region' : 'tabpanel'}
             aria-labelledby="match-tab-{activeTab}" tabindex="0">
             <div class="chat-messages" role="log" aria-labelledby="match-tab-{activeTab}" bind:this={messageList}>
               {#each visibleMessages as entry}
@@ -559,12 +847,57 @@
   <main class="screen">
     <section class="setup-box pixel-border">
       <h2>РЕЖИМ ИГРЫ</h2>
+      <button class="menu-btn" onclick={() => chooseMode('campaign')}>Кампания</button>
       <button class="menu-btn" onclick={() => chooseMode('local')}>👥 На одном экране</button>
       <button class="menu-btn" onclick={() => chooseMode('bot')}>🎮 Против ИИ</button>
       {#if onlineAvailable}
         <button class="menu-btn" onclick={() => chooseMode('online')}>⚔️ По сети</button>
       {/if}
       <button class="menu-btn secondary" onclick={() => menu()}>← НАЗАД</button>
+    </section>
+  </main>
+{:else if screen === 'campaign'}
+  <main class="screen campaign-screen">
+    <section class="setup-box pixel-border">
+      <h2>Кампания · Шторм</h2>
+      <p class="campaign-note">{campaignRank(progress)} · Победы {progress.victories} · Поражения {progress.losses} · Ничьи {progress.draws}</p>
+      <ol class="campaign-chapters" aria-label="Уроки Мага">
+        {#each lessons as title, index}
+          <li aria-current={index === progress.training ? 'step' : undefined}>
+            <span>{title}</span><span>{index < progress.training ? 'Пройден' : index === progress.training ? 'Текущий' : 'Закрыт'}</span>
+          </li>
+        {/each}
+      </ol>
+      <ol class="campaign-chapters" aria-label="Главы">
+        {#each chapters as chapter, index}
+          <li aria-current={progress.training === lessons.length && index === progress.chapter ? 'step' : undefined}>
+            <span>{chapter.opponent}</span><span>{index < progress.chapter ? 'Пройдена' : index === progress.chapter && progress.training === lessons.length ? 'Текущая' : 'Закрыта'}</span>
+          </li>
+        {/each}
+      </ol>
+      {#if progress.training === lessons.length}
+        {#if progress.chapter === chapters.length}
+          <p class="campaign-note">Защита башни · Претендент {encounter.opponent}</p>
+          <p class="campaign-note">Серия {progress.defense} · Рекорд {progress.record}</p>
+        {:else if encounter.wins > 1}
+          <p class="campaign-note">Побед подряд {progress.streak}/{encounter.wins}</p>
+        {/if}
+        <p class="campaign-note">{encounter.rule}</p>
+      {/if}
+      <button class="menu-btn" onclick={continueCampaign}>
+        {lessons[progress.training] ?? (progress.chapter === chapters.length ? 'Защищать башню' : 'Бой — ' + encounter.opponent)}
+      </button>
+      {#if progress.chapter > 0 && progress.puzzle === 'open'}
+        <button class="menu-btn secondary" onclick={() => startExercise('puzzle')}>Бонусная головоломка</button>
+      {:else if progress.puzzle === 'won'}
+        <p class="campaign-note">Способность «Ясность ума» открыта</p>
+      {:else if progress.puzzle === 'missed'}
+        <p class="campaign-note">Попытка решить головоломку потрачена</p>
+      {/if}
+      {#if progress.training || progress.losses || progress.draws}
+        <button class="menu-btn secondary" onclick={restartCampaign}>Начать заново</button>
+      {/if}
+      <button class="menu-btn secondary" onclick={() => menu('modes')}>← Назад</button>
     </section>
   </main>
 {:else if screen === 'setup'}
@@ -604,20 +937,38 @@
 {/if}
 
 <dialog class="overlay" aria-labelledby="outcome-title" bind:this={outcome}>
-  {#if match && result}
-    <h2 id="outcome-title" class="win-title">{result.kind === 'win' ? '🏆 ПОБЕДА!' : 'НИЧЬЯ!'}</h2>
-    {#if result.kind === 'win'}
+  {#if match && exercise === 'puzzle' && exerciseDone}
+    <h2 id="outcome-title" class="win-title">Бонусная головоломка</h2>
+    <p class="win-sub">{exerciseFeedback}</p>
+    <button class="menu-btn" onclick={() => menu('campaign')}>К главам</button>
+  {:else if match && showOutcome}
+    <h2 id="outcome-title" class="win-title">{expired ? 'Время вышло' : result?.kind === 'win' ?
+      mode === 'campaign' && result.player === 2 ? 'Поражение' : '🏆 ПОБЕДА!' : 'НИЧЬЯ!'}</h2>
+    {#if result?.kind === 'win'}
       <p class="win-sub">{match.names[result.player]}</p>
       <p class="win-line-info">{result.line.property} — {result.line.value}</p>
-      {#each confetti as particle}
+      {#each mode === 'campaign' && result.player === 2 ? [] : confetti as particle}
         <span class="confetti-piece" aria-hidden="true" style:left="{particle.x}%"
           style:width="{particle.size}px" style:height="{particle.size}px" style:background={particle.color}
           style:animation-duration="{particle.duration}s" style:animation-delay="{particle.delay}ms"></span>
       {/each}
     {/if}
     {#if error}<p class="status-error" role="alert">{error}</p>{/if}
-    <button class="menu-btn" disabled={busy} onclick={() => move({ type: 'next' })}>⚔️ СЛЕДУЮЩИЙ РАУНД</button>
-    <button class="menu-btn secondary" onclick={() => menu()}>🚪 В МЕНЮ</button>
+    {#if mode === 'campaign'}
+      {#if campaignAdvanced}
+        <p class="campaign-note">Глава пройдена · {campaignRank(progress)}</p>
+      {:else if progress.chapter < chapters.length && encounter.wins > 1 && result?.kind === 'win' && result.player === 1}
+        <p class="campaign-note">Побед подряд {progress.streak}/{encounter.wins}</p>
+      {/if}
+      <button class="menu-btn" onclick={progress.chapter === chapters.length && campaignAdvanced ? startCampaignRound : nextCampaignRound}>
+        {progress.chapter === chapters.length && campaignAdvanced ? 'Защищать башню'
+          : result?.kind === 'win' && result.player === 1 ? 'Дальше' : 'Попробовать ещё'}
+      </button>
+      <button class="menu-btn secondary" onclick={() => menu('campaign')}>К главам</button>
+    {:else}
+      <button class="menu-btn" disabled={busy} onclick={() => move({ type: 'next' })}>⚔️ СЛЕДУЮЩИЙ РАУНД</button>
+      <button class="menu-btn secondary" onclick={() => menu()}>🚪 В МЕНЮ</button>
+    {/if}
   {/if}
 </dialog>
 
@@ -628,6 +979,9 @@
     <div class="rules-body" tabindex="0" role="region" aria-label="Текст правил">
       <h3>Цель игры</h3>
       <p>Собрать линию из 4 фигур (горизонталь, вертикаль или диагональ), у которых есть хотя бы одно ОБЩЕЕ свойство.</p>
+      {#if campaignChapter?.squares}
+        <p>В этой партии четыре фигуры с общим свойством в квадрате 2×2 тоже дают победу.</p>
+      {/if}
       <h3>4 свойства фигур (каждое бинарное)</h3>
       <ul>
         <li>🎨 <b>Цвет:</b> Красный или Зелёный</li>

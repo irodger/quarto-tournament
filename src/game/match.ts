@@ -24,6 +24,7 @@ export interface Match {
   round: number
   roundStartedAt: number
   board: Board
+  squares?: true
   turn: Turn
 }
 
@@ -32,6 +33,13 @@ const LINES = [
   [0, 4, 8, 12], [1, 5, 9, 13], [2, 6, 10, 14], [3, 7, 11, 15],
   [0, 5, 10, 15], [3, 6, 9, 12],
 ] as const
+
+const SQUARES = Array.from({ length: 9 }, (_, index) => {
+  const cell = Math.floor(index / 3) * 4 + index % 3
+  return [cell, cell + 1, cell + 4, cell + 5]
+})
+
+const HARDCORE_PATTERNS = [...LINES, ...SQUARES]
 
 export function opponent(player: Player): Player {
   return player === 1 ? 2 : 1
@@ -57,8 +65,8 @@ export function giftPiece(match: Match, piece: PieceId): Match {
   return { ...match, turn: { phase: 'place', player: opponent(match.turn.player), piece } }
 }
 
-export function findWinningLine(board: Board): WinningLine | null {
-  for (const cells of LINES) {
+export function findWinningLine(board: Board, squares = false): WinningLine | null {
+  for (const cells of squares ? HARDCORE_PATTERNS : LINES) {
     const pieces = cells.map(cell => board[cell])
     if (pieces.some(piece => piece === null)) continue
     for (const [bit, property] of PROPERTIES.entries()) {
@@ -76,7 +84,7 @@ export function placePiece(match: Match, cell: number): Match {
 
   const { player, piece } = match.turn
   const board = match.board.map((existing, index) => index === cell ? piece : existing)
-  const line = findWinningLine(board)
+  const line = findWinningLine(board, match.squares)
   if (line) {
     return {
       ...match,
