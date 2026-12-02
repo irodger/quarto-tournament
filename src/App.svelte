@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
+  import { applyPwaUpdate, updateAvailable } from './pwa'
   import Piece from './components/Piece.svelte'
   import { createAudio } from './game/audio'
   import { playBotTurn } from './game/bot'
@@ -345,6 +346,13 @@
 <button class="action-btn sound-toggle" type="button" aria-label="Звук" aria-pressed={!muted} onclick={toggleSound}>
   {muted ? '🔇 Звук выкл.' : '🔊 Звук вкл.'}
 </button>
+
+{#if $updateAvailable && !match && !seat && screen === 'title'}
+  <aside class="pwa-update-banner" role="status" aria-live="polite">
+    <span>Доступна новая версия игры.</span>
+    <button type="button" onclick={applyPwaUpdate}>ОБНОВИТЬ</button>
+  </aside>
+{/if}
 
 <div class="stars" aria-hidden="true">
   {#each stars as star}
