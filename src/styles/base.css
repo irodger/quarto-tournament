@@ -69,3 +69,4 @@ body{isolation:isolate}
 .sound-toggle{position:fixed;top:12px;right:12px;z-index:1}
 @media(max-width:720px){.game-screen{padding-top:48px}}
 
+.win-title.campaign-defeat{color:#ff7899;text-shadow:3px 3px 0 #54223b}
