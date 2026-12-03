@@ -12,9 +12,11 @@
     "test": "node --test",
     "build": "npm run check && vite build",
     "preview": "vite preview",
-    "start": "node server/index.mjs"
+    "start": "node server/index.mjs",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.1",
     "@sveltejs/vite-plugin-svelte": "^6.2.0",
     "svelte": "^5.39.0",
     "svelte-check": "^4.3.0",

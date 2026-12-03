@@ -1,5 +1,5 @@
-import type { Match, Player } from './match'
-import type { Entry, Move } from './session'
+import type { Match, Move, Player } from './match'
+import type { Entry } from './session'
 
 export interface Seat {
   code: string
