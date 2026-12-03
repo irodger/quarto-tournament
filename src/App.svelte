@@ -4,8 +4,8 @@
   import Piece from './components/Piece.svelte'
   import { createAudio } from './game/audio'
   import { chooseBotMove } from './game/bot'
-  import { attemptLineLevel, campaignMageContext, campaignRank, campaignSecondsRemaining, campaignTimedOut, chapters, completeOpeningLevel, currentChapter, finishCampaignRound, initialCampaign, lessonOrder, lessonPosition, lessons, losingGifts, readCampaign, recordBonusPuzzle, saveCampaign, unsafeGifts, winningPlacements,
-    type CampaignProgress, type Chapter, type Lesson } from './game/campaign'
+  import { attemptLineLevel, campaignMageContext, campaignRank, campaignSecondsRemaining, campaignTimedOut, chapters, completeOpeningLevel, currentChapter, finishCampaignRound, initialCampaign, lessonOrder, lessonPosition, lessons, losingGifts, practiceTitles, readCampaign, recordBonusPuzzle, saveCampaign, unsafeGifts, winningPlacements,
+    type CampaignExercise, type CampaignProgress, type Chapter } from './game/campaign'
   import { applyMove, createMatch, opponent, type Match, type Move, type Player } from './game/match'
   import { roomRequest, type Seat, type Snapshot } from './game/online'
   import { describePiece, PIECES, PROPERTIES, type PieceId } from './game/pieces'
@@ -69,28 +69,33 @@
   let progress = $state.raw(readCampaign())
   let encounter = $derived(currentChapter(progress))
   let campaignChapter = $state.raw<Chapter | null>(null)
-  let exercise = $state<Lesson | 'puzzle' | null>(null)
+  let exercise = $state<CampaignExercise | null>(null)
   let campaignDialogue = $state('')
   let displayedDialogue = $state('')
   let exerciseDone = $state(false)
   let shortResultReady = $state(false)
   let exerciseAttempts = $state(0)
-  let lessonRetry = $state.raw<{ match: Match; log: Entry[] } | null>(null)
-  let giftCheckpoint: { match: Match; log: Entry[] } | null = null
+  type LessonCheckpoint = { match: Match; log: Entry[]; mageWinSkipped: boolean }
+  let lessonRetry = $state.raw<LessonCheckpoint | null>(null)
+  let giftCheckpoint: LessonCheckpoint | null = null
+  let placementCheckpoint: LessonCheckpoint | null = null
   let lessonTitle = $derived(exercise === 'puzzle' ? 'Бонусная головоломка'
+    : exercise === 'escape' || exercise === 'guided' ? practiceTitles[exercise]
     : exercise ? lessons[lessonOrder.indexOf(exercise)] : '')
   let campaignAdvanced = $state(false)
-  let activeCampaignLevel = $derived(exercise === 'puzzle' ? null
+  let activeCampaignLevel = $derived(exercise === 'puzzle' || exercise === 'escape' || exercise === 'guided' ? null
     : exercise ? lessonOrder.indexOf(exercise) + 1
     : campaignChapter && progress.chapter - Number(campaignAdvanced) < chapters.length
       ? lessons.length + progress.chapter + 1 - Number(campaignAdvanced) : null)
-  let activeCampaignTitle = $derived(exercise === 'puzzle' ? 'Бонусная головоломка'
+  let activeCampaignTitle = $derived(exercise && activeCampaignLevel === null ? lessonTitle
     : exercise ? `Уровень ${activeCampaignLevel} — ${lessonTitle}`
     : activeCampaignLevel !== null ? `Уровень ${activeCampaignLevel} — ${campaignChapter?.opponent}`
     : `Защита башни — ${campaignChapter?.opponent ?? ''}`)
   let campaignObjective = $derived(exercise === 'line' ? 'Победить за 1 ход'
     : exercise === 'gift' ? 'Передать фигуру, которой Маг не выиграет за 1 ход'
-    : exercise === 'puzzle' ? 'Победить за 1 ход' : campaignChapter?.rule ?? '')
+    : exercise === 'puzzle' ? 'Победить за 1 ход'
+    : exercise === 'escape' ? 'Поставить фигуру и выбрать безопасную передачу'
+    : exercise === 'guided' ? 'Выиграть партию с Магом' : campaignChapter?.rule ?? '')
   let expired = $state(false)
   let clarityAvailable = $derived(mode === 'campaign' && !exercise && progress.puzzle === 'won'
     && !expired && match?.turn.phase === 'gift' && match.turn.player === 1)
@@ -215,7 +220,9 @@
     if (!againstBot || exercise === 'puzzle' || exerciseDone || expired || !match || match.turn.player !== 2 ||
       match.turn.phase === 'finished') return
     const current = match
-    const campaignMage = campaignMageContext(mode, progress, campaignChapter, exercise, mageFirstImmediateWinSkipped)
+    const campaignMage = exercise === 'guided' && current.board.filter(piece => piece !== null).length >= 5
+      ? { firstImmediateWinSkipped: mageFirstImmediateWinSkipped }
+      : campaignMageContext(mode, progress, campaignChapter, exercise, mageFirstImmediateWinSkipped)
     const immediateWins = campaignMage && !campaignMage.firstImmediateWinSkipped && current.turn.phase === 'place'
       ? winningPlacements(current) : []
     const timer = setTimeout(() => {
@@ -227,7 +234,7 @@
         mageFirstImmediateWinSkipped = true
       }
       const next = commit(current, command)
-      if (exercise && next) respondToLessonMove(current, next)
+      if (exercise && next) respondToLessonMove(next)
     }, 350)
     return () => clearTimeout(timer)
   })
@@ -345,7 +352,9 @@
     activeTab = 'log'
     campaignDialogue = exercise === 'line' ? 'Я передал тебе красную фигуру. Где она принесёт победу?'
       : exercise === 'gift' ? 'Теперь передай мне фигуру, которой я не выиграю.'
-      : exercise === 'puzzle' ? 'Выиграй одним ходом. Попытка одна.' : chapter.line
+      : exercise === 'puzzle' ? 'Выиграй одним ходом. Попытка одна.'
+      : exercise === 'escape' ? 'Прежде чем поставить фигуру, подумай, что сможешь передать мне после этого.'
+      : exercise === 'guided' ? 'Ты выбираешь фигуру для меня, я ставлю её на поле. Затем поменяемся ролями.' : chapter.line
     messages = exercise ? [] : openingMessages(state, true)
     outcome?.close()
     playSound('click')
@@ -361,13 +370,13 @@
     initCampaignBoard(chapter, chapter.squares ? { ...state, squares: true } : state)
   }
 
-  function startExercise(kind: Lesson | 'puzzle') {
+  function startExercise(kind: CampaignExercise) {
     exercise = kind
     exerciseDone = false
     shortResultReady = false
     exerciseAttempts = 0
     lessonRetry = null
-    giftCheckpoint = null
+    giftCheckpoint = placementCheckpoint = null
     initCampaignBoard(chapters[0], lessonPosition(kind, createMatch('Ты', chapters[0].opponent)))
   }
 
@@ -391,7 +400,8 @@
 
   function retryLesson() {
     if (!lessonRetry) return
-    const { match: previous, log } = lessonRetry
+    const { match: previous, log, mageWinSkipped } = lessonRetry
+    mageFirstImmediateWinSkipped = mageWinSkipped
     match = previous
     messages = log
     lessonRetry = null
@@ -400,7 +410,10 @@
     placedCells = new Set()
     hoveredPiece = focusedPiece = null
     logCell = focusedLogCell = null
-    showGiftRetryHint()
+    if (exercise === 'gift') showGiftRetryHint()
+    else campaignDialogue = previous.turn.phase === 'place'
+      ? 'Попробуй другую клетку и проверь, останется ли безопасная передача.'
+      : 'Попробуй другую фигуру. Проверь, какой ряд я могу замкнуть.'
   }
 
   function showGiftRetryHint() {
@@ -409,7 +422,7 @@
       : 'Что объединяет фигуры в первой строке? Проверь цвет и отверстие.'
   }
 
-  function respondToLessonMove(_previous: Match, next: Match) {
+  function respondToLessonMove(next: Match) {
     if (next.turn.phase === 'finished') {
       if (next.turn.result.kind === 'win' && exercise === 'gift') {
         exerciseAttempts += 1
@@ -418,14 +431,24 @@
           : `Попытка ${exerciseAttempts}: Маг выигрывает в A4. Передай зелёную фигуру без отверстия.`
         lessonRetry = giftCheckpoint
       } else {
-        campaignDialogue = 'Ничья. Попробуй ещё раз с той же позиции.'
-        lessonRetry = giftCheckpoint
+        const gift = giftCheckpoint?.match
+        const allUnsafe = gift && unsafeGifts(gift).length === gift.board.filter(piece => piece === null).length
+        const rewindPlacement = allUnsafe || (next.turn.result.kind === 'draw' && next.turn.player === 1)
+        lessonRetry = rewindPlacement ? placementCheckpoint ?? giftCheckpoint : giftCheckpoint ?? placementCheckpoint
+        campaignDialogue = next.turn.result.kind === 'draw' ? 'Ничья. Можно переиграть ход.'
+          : allUnsafe ? 'После твоей установки любая передача давала мне победу. Попробуй другую клетку.'
+          : 'Этой фигурой я выиграл. Попробуй другую передачу.'
       }
       exerciseDone = true
       return
     }
     if (exercise === 'gift') {
       completeLesson('Ты снял угрозу в A4 уже выбором переданной фигуры.')
+    } else if (exercise === 'escape') {
+      completeLesson('Ты выбрал установку, после которой осталась безопасная передача.')
+    } else if (exercise === 'guided' && next.turn.phase === 'place' && next.turn.player === 1) {
+      campaignDialogue = winningPlacements(next).length ? 'Этой фигурой можно выиграть. Какое свойство замкнёт линию?'
+        : 'Я выбрал фигуру для тебя. Прикинь, какую фигуру сможешь передать мне после установки.'
     }
   }
 
@@ -459,11 +482,19 @@
       completeLesson('Общего свойства достаточно для победы, даже если форма и высота фигур различаются.')
       return
     }
-    if (exercise !== 'gift' || command.type !== 'gift') return
+    if (exercise === 'gift' && command.type !== 'gift') return
     const next = applyMove(state, command)
     if (next === state) return
-    giftCheckpoint = { match: state, log: messages }
+    const checkpoint = { match: state, log: messages, mageWinSkipped: mageFirstImmediateWinSkipped }
+    if (command.type === 'gift') giftCheckpoint = checkpoint
+    else placementCheckpoint = checkpoint
     commit(state, command)
+    if (next.turn.phase === 'finished') {
+      if (next.turn.result.kind === 'win') completeLesson('Ты собрал победную комбинацию.')
+      else respondToLessonMove(next)
+    } else if (command.type === 'place') {
+      campaignDialogue = 'Теперь выбери фигуру, которой я не смогу выиграть сразу.'
+    }
   }
 
   function nextCampaignRound() {
@@ -594,7 +625,7 @@
     displayedDialogue = ''
     exerciseAttempts = 0
     lessonRetry = null
-    giftCheckpoint = null
+    giftCheckpoint = placementCheckpoint = null
     clarity = expired = campaignAdvanced = false
     roundSeconds = null
     if (new URL(location.href).searchParams.has('room')) {
@@ -948,6 +979,13 @@
       {#if progress.chapter > 0 && progress.puzzle === 'open'}
         <button class="menu-btn secondary" onclick={() => startExercise('puzzle')}>Бонусная головоломка</button>
       {/if}
+      {#if progress.training === lessons.length}
+        <details class="campaign-details">
+          <summary>Практика</summary>
+          <button class="action-btn" onclick={() => startExercise('escape')}>{practiceTitles.escape}</button>
+          <button class="action-btn" onclick={() => startExercise('guided')}>{practiceTitles.guided}</button>
+        </details>
+      {/if}
       {#if cleared || progress.losses || progress.draws}
         <details class="campaign-details">
           <summary>Статистика</summary>
@@ -1004,13 +1042,13 @@
       <p class="win-sub">{campaignDialogue}</p>
       <button class="menu-btn" onclick={() => menu('campaign')}>Дальше</button>
     {:else if lessonRetry}
-      <h2 id="outcome-title" class="win-title">Передача опасна</h2>
+      <h2 id="outcome-title" class="win-title">{exercise === 'gift' ? 'Передача опасна' : lessonTitle}</h2>
       <p class="win-sub">{campaignDialogue}</p>
       <button class="menu-btn" onclick={retryLesson}>Переиграть ход</button>
     {:else}
       <h2 id="outcome-title" class="win-title">{activeCampaignTitle}</h2>
       <p class="win-sub">{campaignDialogue}</p>
-      <button class="menu-btn" onclick={continueCampaign}>Дальше</button>
+      <button class="menu-btn" onclick={() => activeCampaignLevel === null ? menu('campaign') : continueCampaign()}>Дальше</button>
     {/if}
   {:else if match && showOutcome}
     <h2 id="outcome-title" class="win-title" class:campaign-defeat={mode === 'campaign' && result?.kind === 'win' && result.player === 2}>{expired ? 'Время вышло' : result?.kind === 'win' ?

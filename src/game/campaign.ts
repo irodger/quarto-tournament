@@ -159,20 +159,31 @@ export function losingGifts(match: Match) {
 
 export const lessons = ['Собрать линию', 'Передать фигуру'] as const
 export type Lesson = 'line' | 'gift'
+export const practiceTitles = { escape: 'Оставь себе выход', guided: 'Первая партия с Магом' } as const
+export type Practice = keyof typeof practiceTitles
+export type CampaignExercise = Lesson | Practice | 'puzzle'
 export const lessonOrder: readonly Lesson[] = ['line', 'gift']
 
 export function campaignMageContext(
   mode: 'campaign' | 'bot' | 'local' | 'online',
   progress: CampaignProgress,
   chapter: Chapter | null,
-  exercise: Lesson | 'puzzle' | null,
+  exercise: CampaignExercise | null,
   firstImmediateWinSkipped: boolean,
 ): { firstImmediateWinSkipped: boolean } | undefined {
   if (mode !== 'campaign' || progress.chapter !== 0 || exercise !== null || chapter?.opponent !== 'Маг') return undefined
   return { firstImmediateWinSkipped }
 }
 
-export function lessonPosition(kind: Lesson | 'puzzle', state: Match): Match {
+export function lessonPosition(kind: CampaignExercise, state: Match): Match {
+  if (kind === 'guided') return state
+  if (kind === 'escape') {
+    return {
+      ...state,
+      board: [null, 8, 3, null, 2, 7, null, null, null, null, 9, 11, 1, 4, null, 12],
+      turn: { phase: 'place', player: 1, piece: 10 },
+    }
+  }
   if (kind === 'line') {
     const board: (PieceId | null)[] = Array(16).fill(null)
     board[12] = 0 // D1
