@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { createMatch } from '../src/game/match.ts'
-import { applyMove, moveMessages, openingMessages } from '../src/game/session.ts'
+import { openingMessages, recordMove } from '../src/game/session.ts'
 
 const rooms = new Map()
 const roomLifetime = 12 * 60 * 60 * 1000
@@ -96,10 +96,10 @@ export async function roomsMiddleware(req, res, next) {
   }
   if (data.move.type === 'restart') return reply(res, 400, { error: 'Сетевой раунд играется до результата.' })
 
-  const updated = applyMove(previous, data.move)
+  const { match: updated, entries } = recordMove(previous, data.move)
   if (updated === previous) return reply(res, 400, { error: 'Недопустимый ход.' })
   room.match = updated
   room.revision++
-  for (const entry of moveMessages(previous, updated)) addMessage(room, entry)
+  for (const entry of entries) addMessage(room, entry)
   return reply(res, 200, snapshot(room))
 }

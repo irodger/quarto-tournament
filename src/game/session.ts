@@ -1,8 +1,6 @@
-import { giftPiece, nextRound, placePiece, restartRound, type Match, type Player } from './match.ts'
-import { describePiece, PIECES, type PieceId } from './pieces.ts'
+import { applyMove, type Match, type Move, type Player } from './match.ts'
+import { describePiece, type PieceId } from './pieces.ts'
 
-export type Move = { type: 'gift'; piece: PieceId } | { type: 'place'; cell: number }
-  | { type: 'next' } | { type: 'restart' }
 type LogEvent =
   | { kind: 'round'; player: Player; round: number; restarted: boolean }
   | { kind: 'gift'; player: Player; piece: PieceId }
@@ -15,41 +13,42 @@ export function cellCoordinate(cell: number): string {
   return 'ABCD'[Math.floor(cell / 4)] + (cell % 4 + 1)
 }
 
-export function openingMessages(match: Match): Entry[] {
-  return [
+export function openingMessages(match: Match, campaign = false): Entry[] {
+  return campaign ? [
+    { text: 'Кампания «Шторм».', at: match.roundStartedAt },
+    roundMessage(match, false, true),
+  ] : [
     { text: `⚔️ Турнир начался! ${match.names[1]} vs ${match.names[2]}`, at: match.roundStartedAt },
     roundMessage(match),
   ]
 }
 
-function roundMessage(match: Match, restarted = false): Entry {
+function roundMessage(match: Match, restarted = false, campaign = false): Entry {
   const player = match.turn.player
   return {
-    text: `Раунд ${match.round}. ${match.names[player]} выбирает первую фигуру.`,
+    text: campaign && player === 1 ? `Раунд ${match.round}. Твой ход.`
+      : `Раунд ${match.round}. ${match.names[player]} выбирает первую фигуру.`,
     at: match.roundStartedAt,
     event: { kind: 'round', player, round: match.round, restarted },
   }
 }
 
-export function applyMove(match: Match, move: Move): Match {
-  switch (move.type) {
-    case 'gift': return PIECES.includes(move.piece) ? giftPiece(match, move.piece) : match
-    case 'place': return Number.isInteger(move.cell) ? placePiece(match, move.cell) : match
-    case 'next': return nextRound(match)
-    case 'restart': return restartRound(match)
-    default: return match
-  }
+export function recordMove(previous: Match, move: Move, campaign = false): { match: Match; entries: Entry[] } {
+  const match = applyMove(previous, move)
+  const entries = match === previous ? [] : moveMessages(previous, match, move, campaign)
+  return { match, entries }
 }
 
-export function moveMessages(previous: Match, next: Match, restarted = false, at = Date.now()): Entry[] {
-  if (previous === next) return []
-  if (restarted || next.round !== previous.round) return [roundMessage(next, restarted)]
+function moveMessages(previous: Match, next: Match, move: Move, campaign = false): Entry[] {
+  if (move.type === 'restart' || move.type === 'next') return [roundMessage(next, move.type === 'restart', campaign)]
 
+  const at = Date.now()
   const player = previous.turn.player
-  if (next.turn.phase === 'place') {
-    const piece = next.turn.piece
+  if (move.type === 'gift') {
+    const piece = move.piece
     return [{
-      text: `${previous.names[player]} передаёт фигуру: ${describePiece(piece)}`,
+      text: campaign && player === 1 ? `Ты передаёшь фигуру: ${describePiece(piece)}`
+        : `${previous.names[player]} передаёт фигуру: ${describePiece(piece)}`,
       at,
       event: { kind: 'gift', player, piece },
     }]
@@ -57,10 +56,10 @@ export function moveMessages(previous: Match, next: Match, restarted = false, at
 
   if (previous.turn.phase !== 'place') return []
   const piece = previous.turn.piece
-  const cell = next.board.indexOf(piece)
-  if (cell === -1) return []
+  const { cell } = move
   const entries: Entry[] = [{
-    text: `${previous.names[player]} ставит в ${cellCoordinate(cell)}: ${describePiece(piece)}`,
+    text: campaign && player === 1 ? `Ты ставишь в ${cellCoordinate(cell)}: ${describePiece(piece)}`
+      : `${previous.names[player]} ставит в ${cellCoordinate(cell)}: ${describePiece(piece)}`,
     at,
     event: { kind: 'place', player, piece, cell },
   }]
@@ -68,7 +67,8 @@ export function moveMessages(previous: Match, next: Match, restarted = false, at
     const result = next.turn.result
     const winner = result.kind === 'win' ? result.player : undefined
     entries.push({
-      text: winner ? `🏆 Победа! ${next.names[winner]}` : 'Ничья!',
+      text: campaign ? winner === 1 ? '🏆 Ты победил!' : winner === 2 ? 'Поражение.' : 'Ничья!'
+        : winner ? `🏆 Победа! ${next.names[winner]}` : 'Ничья!',
       at,
       event: { kind: 'result', winner, duration: Math.max(0, at - (previous.roundStartedAt ?? at)) },
     })
